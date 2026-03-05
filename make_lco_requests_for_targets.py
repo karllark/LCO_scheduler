@@ -4,19 +4,20 @@ import os
 import glob
 import json
 import multiprocessing
-import cPickle as pickle
-import requests
-import httplib
+#import pickle
+#import requests
+#import http.client
 import warnings
 warnings.simplefilter('once')
 from collections import Counter, OrderedDict
 import datetime
 import numpy as np
-from matplotlib.mlab import rec2txt
+#from matplotlib.mlab import rec2txt
 from astropy.coordinates import SkyCoord as c
 from astropy.coordinates import EarthLocation, get_sun
 from astropy.time import Time
 import astropy.units as u
+from astropy.table import Table
 import astroplan as ap
 
 
@@ -28,10 +29,11 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
     verbose = True
 
     # we used to have to do some ugly string conversion here, but now we just fix it in the text file input
-    nice_target_name = this_target.targetname
+    nice_target_name = this_target["targetname"]
 
     # convert the coordinates to decimal degrees (for LCO and astroplan)
-    position = (this_target.RA, this_target.Dec)
+    print(this_target["RA"])
+    position = (this_target["RA"], this_target["Dec"])
     dec_pos = c(*position, unit=(u.deg, u.deg))
     rad = dec_pos.ra.value
     decd= dec_pos.dec.value
@@ -39,15 +41,15 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
 
     # create a target for astroplan
     plan_target = ap.FixedTarget(name=nice_target_name, coord=dec_pos)
-    print plan_target
+    print(plan_target)
 
     # we want this many observations split over the window
-    n_full = this_target.n_obs
+    n_full = this_target["n_obs"]
 
     # as the target gets fainter, we actually need to split the exposures up a
     # bit more, so the individual ones don't get too long
     # this guards against guiding failure, phase blurring, cosmic rays, streaks...
-    if this_target.gmag > 18.5:
+    if this_target["gmag"] > 18.5:
         n_split = 4
     else:
         n_split = 3
@@ -57,7 +59,7 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
     # it's only valid from g=15 to 20 maag (which is really the range we care about)
     # this gives us a reasonable S/N ~100 at airmass 1.3. We split this into n_split exposures
     exptime_poly = np.array([-0.04543623, 1.8909311, -16.43566578])
-    exptime_total = 10.**np.polyval(exptime_poly, this_target.gmag)
+    exptime_total = 10.**np.polyval(exptime_poly, this_target["gmag"])
     requested_exposure = round(1.1*exptime_total/n_split)
 
     coord_equinox= 2000.
@@ -89,7 +91,7 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
     target_date_sites = {}
 
     # kick out dates on which the moon illumination is too high
-    if this_target.gmag > 18.4:
+    if this_target["gmag"] > 18.4:
         moon_illum_limit = 0.50
     else:
         moon_illum_limit = 0.90
@@ -157,29 +159,29 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
                 if moon_illum > moon_illum_limit:
                     if verbose:
                         message = "Moon is up ({}) and illumination {:.3f} is too high for target {} w/ g {:.3f} at site {}"\
-                            .format(moon_alt[rise_ind], moon_illum, nice_target_name, this_target.gmag, site.name)
+                            .format(moon_alt[rise_ind], moon_illum, nice_target_name, this_target["gmag"], site.name)
                         warnings.warn(message, RuntimeWarning)
                     continue
 
             # sanity checks for time
             if window_start_time > window_end_time:
                 if verbose:
-                    print nice_target_name
-                    print site.name
-                    print nice_date
-                    print sun_set_time.iso, sun_rise_time.iso, "Sun vis window"
-                    print target_rise_time.iso, target_set_time.iso, "Target vis window"
+                    print(nice_target_name)
+                    print(site.name)
+                    print(nice_date)
+                    print(sun_set_time.iso, sun_rise_time.iso, "Sun vis window")
+                    print(target_rise_time.iso, target_set_time.iso, "Target vis window")
                     message = "{} {} {}\nHuh... start after end {} {}".format(nice_target_name, site.name, nice_date, window_start_time.iso, window_end_time.iso)
                     warnings.warn(message, RuntimeWarning)
                 continue
 
             if window_end_time - window_start_time > 1.*u.day:
                 if verbose:
-                    print nice_target_name
-                    print site.name
-                    print nice_date
-                    print sun_set_time.iso, sun_rise_time.iso, "Sun vis window"
-                    print target_rise_time.iso, target_set_time.iso, "Target vis window"
+                    print(nice_target_name)
+                    print(site.name)
+                    print(nice_date)
+                    print(sun_set_time.iso, sun_rise_time.iso, "Sun vis window")
+                    print(target_rise_time.iso, target_set_time.iso, "Target vis window")
                     message = "{} {} {}\nHuh... longer than a day {} {}".format(nice_target_name, site.name, nice_date, window_start_time.iso, window_end_time.iso)
                     warnings.warn(message, RuntimeWarning)
                 continue
@@ -213,7 +215,7 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
                 'plan_target':plan_target, 'requests':[]}
         return out
 
-    #print "Fraction of moon-illum controlled window that target {} is observable: {:.3f}".format(nice_target_name, 1.*n_good_dates/n_full_dates)
+    #print("Fraction of moon-illum controlled window that target {} is observable: {:.3f}".format(nice_target_name, 1.*n_good_dates/n_full_dates)
     date_fraction =  (1.*n_good_dates / n_full_dates)
 
     # some logick to make sure we get a reasonable number of observations
@@ -279,7 +281,7 @@ def setup_target(this_target, startsemester, endsemester, plan_sites, verbose=Fa
             }
 
         out_json_file = 'LCO_json/%s_%02i_of_%02i.json'%(nice_target_name, block_num+1, n_blocks)
-        #print block_num, [x.iso.split(' ')[0] for x in this_block_dates]
+        #print(block_num, [x.iso.split(' ')[0] for x in this_block_dates]
 
 
         # loop over all the dates in this block
@@ -319,7 +321,9 @@ def main():
 
     ############################ SETUP STATIC QUANTITIES ############################
     # read the target file and setup a mapping between target name, and corresponding time file
-    targets = np.recfromtxt('targets_LCO2018A_002.txt', names=True)
+    # targets = np.genfromtxt('targets_goldspec_LCO.txt', names=True)
+
+    targets = Table.read("targets_goldspec_LCO.txt", format="ascii.commented_header")
 
     window = {'start':'',\
                 'end':''}
@@ -337,10 +341,10 @@ def main():
     today = Time(datetime.datetime.now(), format='datetime')
     tomorrow = datetime.datetime.fromordinal(datetime.datetime.now().toordinal() + 2)
     startsemester  = Time(tomorrow,format='datetime')
-    endsemester = Time('2018-05-31T00:00:00', format='isot')
+    endsemester = Time('2026-09-10T00:00:00', format='isot')
 
-    print "Start of window ",startsemester.to_datetime(), startsemester.jd
-    print "End of window   ",endsemester.to_datetime(), endsemester.jd
+    print("Start of window ",startsemester.to_datetime(), startsemester.jd)
+    print("End of window   ",endsemester.to_datetime(), endsemester.jd)
 
     ############################ SETUP TIME-DEPENDENT REQUESTS ############################
 
@@ -360,6 +364,7 @@ def main():
 
     multi_res = []
     for this_target in targets:
+
         args = (this_target, startsemester, endsemester, plan_sites)
         #setup_target(*args)
         res  = processPool.apply_async(setup_target, args)
